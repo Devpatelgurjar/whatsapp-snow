@@ -1,6 +1,9 @@
 Snowman Snow for WhatsApp Web
 A small winter game on top of WhatsApp Web, for desktop browsers on Windows, Linux and Mac. Snow piles up on the message box, and you turn it into snowmen, igloos and snowballs.
 
+## Demo
+https://github.com/user-attachments/assets/1eeeebca-0ab5-4d2d-9202-e3e58889dd19
+
 Best experienced with a mouse. Rolling, aiming and right-click throwing are much easier than on a touchpad.
 
 Install
@@ -69,8 +72,3 @@ A WhatsApp Web layout change could stop the snow from finding the message box.
 Files
 manifest.json: extension settings
 snow.js: the whole game
-
-## Demo
-https://github.com/user-attachments/assets/1eeeebca-0ab5-4d2d-9202-e3e58889dd19
-
-
