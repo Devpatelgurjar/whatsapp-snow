@@ -4,6 +4,14 @@
   "version": "1.1",
   "description": "Snow that piles on the message box. Build snowmen and igloos, throw snowballs.",
   "content_scripts": [
-    { "matches": ["https://web.whatsapp.com/*"], "js": ["snow.js"], "run_at": "document_idle" }
+    {
+      "matches": [
+        "https://web.whatsapp.com/*"
+      ],
+      "js": [
+        "snow.js"
+      ],
+      "run_at": "document_idle"
+    }
   ]
 }
