@@ -6,7 +6,7 @@
   document.body.appendChild(cv);
   const c = cv.getContext('2d');
   const balls = [], igloos = [], thrown = [], bits = [];
-  let W, H, on = true, raf, last = 0, box, field, pile = [], held, aim, santa = 0, streak = 0, eatMenu = false, mx = 0, my = 0, right = {};
+  let W, H, on = true, raf, last = 0, box, field, pile = [], held, aim, santa = 0, streak = 0, eatMenu = false, group = null, mx = 0, my = 0, right = {};
 
   function resize() {
     const d = devicePixelRatio || 1;
@@ -48,7 +48,7 @@
     const done = [];
     let moving = false;
     [...balls].sort((a, b) => b.y - a.y).forEach(b => {
-      if (b === held) return;
+      if (b === held || group?.includes(b)) return;
       let gap = null;
       {
         for (const p of done) for (const q of done) {
@@ -76,7 +76,7 @@
       b.y = Math.min(target, b.y + 360 * dt);
       done.push(b);
     });
-    if (held || moving) return;
+    if (held || group || moving) return;
     const tall = balls.find(b => b.col.length > 3);
     if (tall) return remove([...tall.col]);
     findIgloo();
@@ -108,11 +108,26 @@
     c.strokeStyle = '#9bbbd4'; c.lineWidth = 1.5;
     fill('#fff', () => c.arc(x, y, b.r, 0, TAU)); c.stroke();
   }
+  // zigzag cracks, points given as fractions of the radius
+  function cracks(x, y, r, lines) {
+    c.strokeStyle = '#4f7f9f'; c.lineWidth = 1.5; c.beginPath();
+    for (const l of lines) l.forEach(([px, py], i) => c[i ? 'lineTo' : 'moveTo'](x + px * r, y + py * r));
+    c.stroke();
+  }
+  const BALL_CRACK = [[[-.2, -.95], [0, -.5], [-.3, -.15], [-.05, .3]], [[-.3, -.15], [-.75, .05]], [[.9, .2], [.55, .4], [.6, .75]]];
+  const DOME_CRACKS = [[[-.55, -.8], [-.4, -.55], [-.6, -.35], [-.45, -.1]], [[.2, -.95], [.3, -.65], [.1, -.5]], [[-.4, -.55], [-.15, -.45]]];
+  // missing part of the dome after 1, 2 and 3 hits
+  const HOLES = [
+    [[.45, -1.1], [.55, -.72], [.68, -.82], [.95, -.62], [1.1, -1.1]],
+    [[-.3, -1.1], [-.2, -.72], [.05, -.82], [.2, -.55], [.45, -.68], [.75, -.5], [1.1, -1.1]],
+    [[-.3, -1.1], [-.15, -.7], [.1, -.62], [-.02, -.42], [.3, -.3], [.4, -.05], [1.1, .05], [1.1, -1.1]]
+  ];
   function drawFace(b) {
     const n = b.col?.length;
     if (b === held || n < 2 || n > 3 || b.col[n - 1] !== b) return;
     const x = box.left + b.x, y = box.top + b.y, r = b.r;
     for (const s of [-1, 1]) {
+      if (n === 2 && s > 0 && b.col[0].hits) continue;    // damaged: one eye gone
       const ex = x + s * r * .35, ey = y - r * .2, a = Math.atan2(my - ey, mx - ex);
       dot(ex, ey, r * .22, '#dbe7f0');
       dot(ex + Math.cos(a) * r * .09, ey + Math.sin(a) * r * .09, r * .12, '#222');
@@ -125,7 +140,12 @@
     c.fillRect(x - r * .55, y - b.r - r * .7, r * 1.1, r * .75);
   }
   function drawIgloo(g) {
-    const x = box.left + g.x, y = box.top, r = g.r;
+    const x = box.left + g.x, y = box.top, r = g.r, hole = HOLES[g.hits - 1];
+    const trace = () => hole.forEach(([px, py], i) => c[i ? 'lineTo' : 'moveTo'](x + px * r, y + py * r));
+    c.save();
+    if (hole) {
+      c.beginPath(); c.rect(0, 0, W, H); trace(); c.closePath(); c.clip('evenodd');
+    }
     c.strokeStyle = '#8fb3cf'; c.lineWidth = 1.5;
     fill('#f4f9ff', () => c.arc(x, y, r, Math.PI, TAU)); c.stroke();
     c.beginPath();
@@ -141,6 +161,13 @@
     c.stroke();
     fill('#f4f9ff', () => c.arc(x, y, r * .38, Math.PI, TAU)); c.stroke();
     fill('#24485f', () => c.arc(x, y, r * .25, Math.PI, TAU));
+    if (g.hits) cracks(x, y, r, DOME_CRACKS.slice(0, g.hits));
+    c.restore();
+    if (hole) {                                           // broken edge
+      c.save(); c.beginPath(); c.arc(x, y, r, Math.PI, TAU); c.clip();
+      c.beginPath(); trace(); c.strokeStyle = '#6f9ab8'; c.lineWidth = 2.5; c.stroke();
+      c.restore();
+    }
   }
 
   const ballAt = (x, y, pad = 0) => balls.findLast(b => b !== held &&
@@ -150,14 +177,18 @@
 
   const targetAt = t => iglooAt(t.x, t.y, t.r * .7) || ballAt(t.x, t.y, t.r * .7);
   function strike(t, hit) {
-    if (igloos.includes(hit)) { streak = 0; if (++hit.hits >= 4) breakIgloo(hit); return; }
+    if (igloos.includes(hit)) {
+      streak = 0;
+      if (++hit.hits >= 4) breakIgloo(hit); else burst(t.x, t.y, 8 * hit.hits);
+      return;
+    }
     const col = hit.col?.length ? hit.col : [hit], base = col[0], size = col.length;
     base.hits = (base.hits || 0) + 1;
     if (base.hits >= (size === 2 ? 2 : 1)) {
       remove([...col]);
       if (size !== 3) streak = 0;
       else if (++streak === 2) { streak = 0; santa = performance.now(); }
-    } else streak = 0;
+    } else { streak = 0; burst(t.x, t.y, 16); }
   }
   // Full-power 45 degree range: 1800px small, 1100px medium, 550px large
   function launch(b) {
@@ -231,7 +262,13 @@
       });
       settle(dt);
       igloos.forEach(drawIgloo);
-      balls.forEach(b => drawBall(b, box.left + b.x, box.top + b.y));
+      balls.forEach(b => {
+        const x = box.left + b.x, y = box.top + b.y;
+        if (group && b.col?.length === 3 && near(b.col) < 60) { c.shadowColor = '#4fc3ff'; c.shadowBlur = 22; }
+        drawBall(b, x, y);
+        c.shadowBlur = 0;
+        if (b.col?.length === 2 && b.col[0].hits) cracks(x, y, b.r, BALL_CRACK);
+      });
       balls.forEach(drawFace);
       drawArc();
       for (let i = thrown.length - 1; i >= 0; i--) {
@@ -271,6 +308,31 @@
     }
   }
 
+  // Gap between a snowman and the dragged one (or the nearest other, for the dragged one)
+  function near(col) {
+    const others = col[0] === group[0]
+      ? balls.filter(o => o.col?.length === 3 && o.col[0] !== group[0])
+      : group;
+    return Math.min(Infinity, ...col.flatMap(a => others.map(o => Math.hypot(a.x - o.x, a.y - o.y) - a.r - o.r)));
+  }
+  function dragGroup() {
+    const base = group[0];
+    const dx = Math.max(0, Math.min(box.width, mx - box.left - base.grab)) - base.x;
+    if (!dx) return;
+    const steps = Math.ceil(Math.abs(dx) / 4);
+    for (let i = 0; i < steps; i++) {
+      group.forEach(b => b.x += dx / steps);
+      const other = balls.find(o => o.col?.length === 3 && o.col[0] !== base &&
+        (o.col[0].x - base.x) * dx > 0 &&                 // only when moving towards it
+        group.some(a => Math.hypot(a.x - o.x, a.y - o.y) < a.r + o.r));
+      if (other) {
+        remove([...group, ...other.col]);
+        group = null; streak = 0; santa = performance.now();
+        return;
+      }
+    }
+  }
+
   const swallow = e => { e.preventDefault(); e.stopPropagation(); };
   const listen = (type, fn) => addEventListener(type, fn, true);
 
@@ -297,6 +359,10 @@
       b = { x: x - box.left, y: y - box.top, r: 7, row: 0, col: [], sup: [], fresh: true };
       balls.push(b);
     }
+    if (b.col.length === 3 && b.col[0] === b) {           // bottom ball moves the whole snowman
+      group = [...b.col]; b.grab = x - box.left - b.x; mx = x; my = y;
+      return swallow(e);
+    }
     held = b; mx = x; my = y; b.gx = x; b.gy = y; b.dragged = false;
     b.low = y - box.top >= -b.r - 6;
     b.touch = new Set(b.fresh ? [] : balls.filter(o => o !== b && Math.hypot(b.x - o.x, b.y - o.y) < o.r + b.r));
@@ -305,6 +371,7 @@
 
   listen('mousemove', e => {
     mx = e.clientX; my = e.clientY;
+    if (group && box) { dragGroup(); return swallow(e); }
     if (!held || !box) return;
     const b = held;
     if (b.fresh) {
@@ -329,6 +396,7 @@
   });
 
   listen('mouseup', e => {
+    if (e.button === 0) group = null;
     if (e.button === 0 && held) { held.fresh = false; held = null; }
     if (e.button !== 2 || !aim) return;
     mx = e.clientX; my = e.clientY;
@@ -337,7 +405,7 @@
     if (t && balls.includes(b)) { balls.splice(balls.indexOf(b), 1); thrown.push(t); right = {}; }
     swallow(e);
   });
-  addEventListener('blur', () => { aim = held = null; });
+  addEventListener('blur', () => { aim = held = group = null; });
 
   function destroy(e) {
     if (!on || !box) return null;
@@ -352,7 +420,7 @@
   listen('keydown', e => {
     if (!e.altKey || e.code !== 'KeyS') return;
     e.preventDefault();
-    on = !on; held = aim = null; santa = streak = 0;
+    on = !on; held = aim = group = null; santa = streak = 0;
     if (on) raf = requestAnimationFrame(tick);
     else { cancelAnimationFrame(raf); c.clearRect(0, 0, W, H); }
   });
