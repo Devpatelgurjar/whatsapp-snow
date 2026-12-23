@@ -69,3 +69,8 @@ A WhatsApp Web layout change could stop the snow from finding the message box.
 Files
 manifest.json: extension settings
 snow.js: the whole game
+
+## Demo
+https://github.com/user-attachments/assets/1eeeebca-0ab5-4d2d-9202-e3e58889dd19
+
+
