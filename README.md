@@ -2,6 +2,8 @@ Snowman Snow for WhatsApp Web
 
 A small winter game on top of WhatsApp Web, for Chrome and Brave. Snow piles up on the message box, and you turn it into snowmen, igloos and snowballs.
 
+Best experienced with a mouse. Rolling, aiming and right-click throwing are much easier than on a touchpad.
+
 Install
 Unzip whatsapp-snow.zip into a folder you will keep.
 Open chrome://extensions or brave://extensions.
