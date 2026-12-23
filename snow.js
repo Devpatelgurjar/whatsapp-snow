@@ -5,7 +5,7 @@
   cv.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:2147483647';
   document.body.appendChild(cv);
   const c = cv.getContext('2d');
-  const balls = [], igloos = [], thrown = [], bits = [];
+  const balls = [], igloos = [], thrown = [], bits = [], bears = [];
   let W, H, on = true, raf, last = 0, box, field, pile = [], held, aim, santa = 0, streak = 0, eatMenu = false, group = null, mx = 0, my = 0, right = {};
 
   function resize() {
@@ -27,6 +27,7 @@
     return el?.getBoundingClientRect();
   }
 
+  const hh = b => b.r * (b.sq || 1);                  // half height (flattened after a fall)
   const fill = (color, path) => { c.fillStyle = color; c.beginPath(); path(); c.fill(); };
   const dot = (x, y, r, color) => fill(color, () => c.arc(x, y, r, 0, TAU));
   function burst(x, y, n) {
@@ -58,28 +59,72 @@
         }
       }
       const under = gap ? null : done.filter(o => Math.abs(o.x - b.x) < o.r * .45).sort((p, q) => p.y - q.y)[0];
-      let target = -b.r;
+      let target = -hh(b);
       b.row = 0; b.col = [b]; b.sup = gap || [];
       if (gap) {
         b.row = gap[0].row + 1;
-        target = Math.min(gap[0].y, gap[1].y) - ((gap[0].r + gap[1].r) / 2 + b.r) * .75;
+        target = Math.min(gap[0].y, gap[1].y) - ((hh(gap[0]) + hh(gap[1])) / 2 + hh(b)) * .75;
       } else if (under) {
         b.row = under.row + 1; b.col = under.col; b.col.push(b);
-        target = under.y - (under.r + b.r) * .85;
+        target = under.y - (hh(under) + hh(b)) * .85;
       } else {
         for (const o of done) {                          // floor balls sit side by side
           const min = (o.r + b.r) * .85, d = b.x - o.x;
           if (!o.row && Math.abs(d) < min) b.x = o.x + (d < 0 ? -min : min);
         }
       }
+      let dome = null;
+      if (b.from !== undefined && !under && !gap) {
+        dome = igloos.find(g => Math.abs(b.x - g.x) < g.r + b.r * .5);
+        if (dome) {
+          const top = -Math.sqrt(Math.max(0, dome.r ** 2 - (b.x - dome.x) ** 2)) - hh(b);
+          if (top - b.from > 100) target = top;
+          else {
+            let x = dome.x + (b.x < dome.x ? -1 : 1) * (dome.r + b.r);
+            if (x < 0 || x > box.width) x = 2 * dome.x - x;
+            b.x = x; dome = null;
+          }
+        }
+      }
       if (b.y < target - .5) moving = true;
-      b.y = Math.min(target, b.y + 360 * dt);
+      b.vy = (b.vy || 0) + G * dt;
+      b.y = Math.min(target, b.y + b.vy * dt);
+      if (b.y >= target) b.vy = 0;
+      if (b.from !== undefined && b.y >= target - .5) {
+        const fall = target - b.from;
+        delete b.from; b.trail = []; b.vy = 0;
+        if (fall > 100 && land(b, dome, fall > 250 ? 2 : 1)) return;
+      }
       done.push(b);
     });
     if (held || group || moving) return;
+    balls.forEach(b => {                               // a third ball repairs a cracked pair
+      if (b.col[0] !== b) return;
+      if (b.col.length === 3 && b.size === 2) b.hits = 0;
+      b.size = b.col.length;
+    });
     const tall = balls.find(b => b.col.length > 3);
     if (tall) return remove([...tall.col]);
     findIgloo();
+  }
+
+  // A ball that fell more than 100px. Returns true if it shattered.
+  function land(b, dome, power) {
+    const i = b.col.indexOf(b);
+    const col = b.col.length > 2 || (b.col.length === 2 && i < 0) ? b.col : null;
+    const snowman = i > 1 ? b.col.slice(0, i) : null;
+    if (!dome && !snowman && power === 1) { b.sq = .72; b.y = Math.max(b.y, -hh(b)); return false; }
+    if (i > 0) b.col.splice(i, 1);
+    remove([b]);
+    if (dome) {
+      freeBear(dome);
+      if ((dome.hits += power) >= 4) breakIgloo(dome);
+    } else if (snowman) {
+      const base = snowman[0];
+      base.hits = (base.hits || 0) + power;
+      if (base.hits >= (snowman.length === 2 ? 2 : 1)) remove(snowman);
+    }
+    return true;
   }
 
   // Rows of 3-2-1 or 4-3-2-1 turn into an igloo
@@ -106,7 +151,7 @@
 
   function drawBall(b, x, y) {
     c.strokeStyle = '#9bbbd4'; c.lineWidth = 1.5;
-    fill('#fff', () => c.arc(x, y, b.r, 0, TAU)); c.stroke();
+    fill('#fff', () => c.ellipse(x, y, b.r, hh(b), 0, 0, TAU)); c.stroke();
   }
   // zigzag cracks, points given as fractions of the radius
   function cracks(x, y, r, lines) {
@@ -122,25 +167,44 @@
     [[-.3, -1.1], [-.2, -.72], [.05, -.82], [.2, -.55], [.45, -.68], [.75, -.5], [1.1, -1.1]],
     [[-.3, -1.1], [-.15, -.7], [.1, -.62], [-.02, -.42], [.3, -.3], [.4, -.05], [1.1, .05], [1.1, -1.1]]
   ];
+  // one polar bear per igloo, on its first damage
+  function freeBear(g) {
+    if (g.bear) return;
+    g.bear = true;
+    bears.push({ x: g.x, start: performance.now() });
+  }
+  function drawBear(b, now) {
+    const p = (now - b.start) / 6000, from = box.left + b.x;
+    const x = from + (W + 60 - from) * p, y = box.top, step = Math.sin(now / 130) * 5;
+    const part = (color, px, py, rx, ry) => fill(color, () => c.ellipse(x + px, y + py, rx, ry, 0, 0, TAU));
+    for (const [px, s] of [[-18, -step], [10, step]]) part('#cfdbe4', px + s, -8, 5, 9);   // far legs
+    part('#f7f3ea', -4, -23, 28, 16);                                   // body
+    for (const [px, s] of [[-11, step], [17, -step]]) part('#f7f3ea', px + s, -8, 6, 9);   // near legs
+    part('#f7f3ea', -32, -27, 4, 4);                                    // tail
+    part('#f7f3ea', 22, -38, 5, 5);                                     // ear
+    part('#f7f3ea', 27, -29, 13, 11);                                   // head
+    part('#f7f3ea', 39, -26, 8, 6);                                     // snout
+    part('#222', 46, -28, 3, 2.5); part('#222', 31, -32, 2, 2);         // nose, eye
+  }
   function drawFace(b) {
     const n = b.col?.length;
     if (b === held || n < 2 || n > 3 || b.col[n - 1] !== b) return;
     const x = box.left + b.x, y = box.top + b.y, r = b.r;
     for (const s of [-1, 1]) {
-      if (n === 2 && s > 0 && b.col[0].hits) continue;    // damaged: one eye gone
+      if (n === 2 && s > 0 && b.col[0].hits >= 1) continue;    // damaged: one eye gone
       const ex = x + s * r * .35, ey = y - r * .2, a = Math.atan2(my - ey, mx - ex);
       dot(ex, ey, r * .22, '#dbe7f0');
       dot(ex + Math.cos(a) * r * .09, ey + Math.sin(a) * r * .09, r * .12, '#222');
     }
     if (n < 3) return;
     fill('#f57c00', () => { c.moveTo(x, y); c.lineTo(x + r * .85, y + r * .2); c.lineTo(x, y + r * .3); });
-    c.fillStyle = '#c62828'; c.fillRect(x - r * .8, y + b.r * .75, r * 1.6, r * .3);
+    c.fillStyle = '#c62828'; c.fillRect(x - r * .8, y + hh(b) * .75, r * 1.6, r * .3);
     c.fillStyle = '#546e7a';
-    c.fillRect(x - r * .9, y - b.r, r * 1.8, r * .22);
-    c.fillRect(x - r * .55, y - b.r - r * .7, r * 1.1, r * .75);
+    c.fillRect(x - r * .9, y - hh(b), r * 1.8, r * .22);
+    c.fillRect(x - r * .55, y - hh(b) - r * .7, r * 1.1, r * .75);
   }
   function drawIgloo(g) {
-    const x = box.left + g.x, y = box.top, r = g.r, hole = HOLES[g.hits - 1];
+    const x = box.left + g.x, y = box.top, r = g.r, hole = HOLES[Math.floor(g.hits) - 1];
     const trace = () => hole.forEach(([px, py], i) => c[i ? 'lineTo' : 'moveTo'](x + px * r, y + py * r));
     c.save();
     if (hole) {
@@ -161,7 +225,7 @@
     c.stroke();
     fill('#f4f9ff', () => c.arc(x, y, r * .38, Math.PI, TAU)); c.stroke();
     fill('#24485f', () => c.arc(x, y, r * .25, Math.PI, TAU));
-    if (g.hits) cracks(x, y, r, DOME_CRACKS.slice(0, g.hits));
+    if (g.hits) cracks(x, y, r, DOME_CRACKS.slice(0, Math.ceil(g.hits)));
     c.restore();
     if (hole) {                                           // broken edge
       c.save(); c.beginPath(); c.arc(x, y, r, Math.PI, TAU); c.clip();
@@ -170,20 +234,23 @@
     }
   }
 
-  const ballAt = (x, y, pad = 0) => balls.findLast(b => b !== held &&
-    b !== aim && Math.hypot(x - box.left - b.x, y - box.top - b.y) <= b.r + pad);
+  const ballAt = (x, y, pad = 0) => [...balls].reverse().find(b => b !== held &&
+    b !== aim && Math.hypot(x - box.left - b.x, (y - box.top - b.y) / (b.sq || 1)) <= b.r + pad);
   const iglooAt = (x, y, pad = 0) => igloos.find(g => y <= box.top + 2 &&
     Math.hypot(x - box.left - g.x, y - box.top) <= g.r + pad);
 
   const targetAt = t => iglooAt(t.x, t.y, t.r * .7) || ballAt(t.x, t.y, t.r * .7);
   function strike(t, hit) {
+    const v = Math.hypot(t.vx, t.vy);
+    const power = t.r >= 30 && v >= 700 ? 2 : t.r < 20 && v < 500 ? .5 : 1;
     if (igloos.includes(hit)) {
       streak = 0;
-      if (++hit.hits >= 4) breakIgloo(hit); else burst(t.x, t.y, 8 * hit.hits);
+      freeBear(hit);
+      if ((hit.hits += power) >= 4) breakIgloo(hit); else burst(t.x, t.y, 8 * hit.hits);
       return;
     }
     const col = hit.col?.length ? hit.col : [hit], base = col[0], size = col.length;
-    base.hits = (base.hits || 0) + 1;
+    base.hits = (base.hits || 0) + power;
     if (base.hits >= (size === 2 ? 2 : 1)) {
       remove([...col]);
       if (size !== 3) streak = 0;
@@ -241,6 +308,10 @@
     const cols = box ? Math.floor(box.width / COL) : 0;
     if (cols && cols !== pile.length) pile = Array.from({ length: cols }, (_, i) => pile[i] || 0);
 
+    for (let i = 0; i < pile.length - 1; i++) {          // steep snow slides down
+      const d = pile[i] - pile[i + 1];
+      if (Math.abs(d) > 3) { const m = (d - 3 * Math.sign(d)) * .25; pile[i] -= m; pile[i + 1] += m; }
+    }
     flakes.forEach((f, i) => {
       f.y += f.v * dt;
       const x = f.x + Math.sin(now / 1000 + f.p) * 18, n = box ? Math.floor((x - box.left) / COL) : -1;
@@ -264,10 +335,10 @@
       igloos.forEach(drawIgloo);
       balls.forEach(b => {
         const x = box.left + b.x, y = box.top + b.y;
-        if (group && b.col?.length === 3 && near(b.col) < 60) { c.shadowColor = '#4fc3ff'; c.shadowBlur = 22; }
+        if (group?.length === 3 && b.col?.length === 3 && near(b.col) < 60) { c.shadowColor = '#4fc3ff'; c.shadowBlur = 22; }
         drawBall(b, x, y);
         c.shadowBlur = 0;
-        if (b.col?.length === 2 && b.col[0].hits) cracks(x, y, b.r, BALL_CRACK);
+        if (b.col?.[0]?.hits) cracks(x, y, b.r, BALL_CRACK);
       });
       balls.forEach(drawFace);
       drawArc();
@@ -284,6 +355,10 @@
         }
       }
     }
+    for (let i = bears.length - 1; i >= 0; i--) {
+      if (now - bears[i].start >= 6000) bears.splice(i, 1);
+      else if (box) drawBear(bears[i], now);
+    }
     if (santa) drawSanta(now);
     for (let i = bits.length - 1; i >= 0; i--) {
       const p = bits[i];
@@ -294,7 +369,7 @@
   }
 
   // A ball rolled into a snowman or igloo breaks. Single balls are safe. A lifted ball is safe.
-  function crash(b, x0, y0) {
+  function crash(b, x0, y0, fast) {
     const steps = Math.ceil(Math.hypot(b.x - x0, b.y - y0) / 4) || 1;
     for (let i = 1; i <= steps; i++) {
       const x = x0 + (b.x - x0) * i / steps, y = y0 + (b.y - y0) * i / steps;
@@ -302,6 +377,7 @@
       const o = !g && balls.find(o => o !== b && o.col?.length > 1 && !b.touch.has(o) && Math.hypot(x - o.x, y - o.y) < (o.r + b.r) * .84);
       b.touch.forEach(t => { if (Math.hypot(x - t.x, y - t.y) > t.r + b.r) b.touch.delete(t); });
       if (!g && !o) continue;
+      if (o && !fast) { b.touch.add(o); continue; }       // a gentle touch is harmless
       b.x = x; b.y = y; held = null;
       remove(o ? [...(o.col?.length ? o.col : [o]), b] : [b]);
       return;
@@ -322,7 +398,7 @@
     const steps = Math.ceil(Math.abs(dx) / 4);
     for (let i = 0; i < steps; i++) {
       group.forEach(b => b.x += dx / steps);
-      const other = balls.find(o => o.col?.length === 3 && o.col[0] !== base &&
+      const other = group.length === 3 && balls.find(o => o.col?.length === 3 && o.col[0] !== base &&
         (o.col[0].x - base.x) * dx > 0 &&                 // only when moving towards it
         group.some(a => Math.hypot(a.x - o.x, a.y - o.y) < a.r + o.r));
       if (other) {
@@ -333,6 +409,8 @@
     }
   }
 
+  const mac = /Mac/.test(navigator.platform);
+  let ctrlRight = false;
   const swallow = e => { e.preventDefault(); e.stopPropagation(); };
   const listen = (type, fn) => addEventListener(type, fn, true);
 
@@ -343,7 +421,9 @@
     const n = Math.floor((x - box.left) / COL);
     const onPile = pile[n] > 4 && y >= box.top - pile[n] - 6 && y <= box.top + 2;
     eatMenu = false;
-    if (e.button === 2) {
+    ctrlRight = mac && e.button === 0 && e.ctrlKey;
+    const button = ctrlRight ? 2 : e.button;
+    if (button === 2) {
       const t = iglooAt(x, y) || b;
       if (!t) return;
       swallow(e); eatMenu = true;
@@ -352,14 +432,15 @@
       if (t === b && b.col.length < 2) aim = b;
       return;
     }
-    if (e.button !== 0) return;
+    if (button !== 0) return;
     if (!b) {
       if (iglooAt(x, y)) return swallow(e);
       if (!onPile) return;
       b = { x: x - box.left, y: y - box.top, r: 7, row: 0, col: [], sup: [], fresh: true };
       balls.push(b);
     }
-    if (b.col.length === 3 && b.col[0] === b) {           // bottom ball moves the whole snowman
+    delete b.from;
+    if (b.col.length >= 2 && b.col.length <= 3 && b.col[0] === b) {           // bottom ball moves the whole snowman
       group = [...b.col]; b.grab = x - box.left - b.x; mx = x; my = y;
       return swallow(e);
     }
@@ -386,19 +467,21 @@
     }
     const x0 = b.x, y0 = b.y;
     b.x = Math.max(0, Math.min(box.width, mx - box.left));
-    b.y = Math.min(-b.r, my - box.top);
+    b.y = Math.min(-hh(b), my - box.top);
     b.dragged ||= Math.hypot(mx - b.gx, my - b.gy) > 6;
     const low = my - box.top >= -b.r - 6;
     // Only a sideways roll counts. Setting a ball down or lifting it is safe.
-    if (b.dragged && low && b.low && Math.abs(b.x - x0) > Math.abs(b.y - y0)) crash(b, x0, y0);
+    b.trail = [...(b.trail || []).filter(p => e.timeStamp - p.t < 100), { x: mx, t: e.timeStamp }];
+    const speed = Math.abs(mx - b.trail[0].x) / Math.max(.05, (e.timeStamp - b.trail[0].t) / 1000);
+    if (b.dragged && low && b.low && Math.abs(b.x - x0) > Math.abs(b.y - y0)) crash(b, x0, y0, speed > 250);
     b.low = low;
     swallow(e);
   });
 
   listen('mouseup', e => {
     if (e.button === 0) group = null;
-    if (e.button === 0 && held) { held.fresh = false; held = null; }
-    if (e.button !== 2 || !aim) return;
+    if (e.button === 0 && held) { held.from = held.y; held.fresh = false; held = null; }
+    if ((e.button !== 2 && !ctrlRight) || !aim) return;
     mx = e.clientX; my = e.clientY;
     const b = aim, t = box && launch(b);
     aim = null;
@@ -420,7 +503,7 @@
   listen('keydown', e => {
     if (!e.altKey || e.code !== 'KeyS') return;
     e.preventDefault();
-    on = !on; held = aim = group = null; santa = streak = 0;
+    on = !on; held = aim = group = null; santa = streak = bears.length = 0;
     if (on) raf = requestAnimationFrame(tick);
     else { cancelAnimationFrame(raf); c.clearRect(0, 0, W, H); }
   });
