@@ -5,7 +5,9 @@
   cv.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:2147483647';
   document.body.appendChild(cv);
   const c = cv.getContext('2d');
-  const balls = [], igloos = [], thrown = [], bits = [], bears = [];
+  const balls = [], igloos = [], thrown = [], bits = [], bears = [], trees = [];
+  const DEER_EVERY = 300000;
+  let deer = null, nextDeer = performance.now() + DEER_EVERY;
   let W, H, on = true, raf, last = 0, box, field, pile = [], held, aim, santa = 0, streak = 0, eatMenu = false, group = null, mx = 0, my = 0, right = {};
 
   function resize() {
@@ -122,7 +124,10 @@
     } else if (snowman) {
       const base = snowman[0];
       base.hits = (base.hits || 0) + power;
-      if (base.hits >= (snowman.length === 2 ? 2 : 1)) remove(snowman);
+      if (base.hits >= (snowman.length === 2 ? 2 : 1)) {
+        if (snowman.length === 2) trees.push({ x: base.x });
+        remove(snowman);
+      }
     }
     return true;
   }
@@ -185,6 +190,39 @@
     part('#f7f3ea', 27, -29, 13, 11);                                   // head
     part('#f7f3ea', 39, -26, 8, 6);                                     // snout
     part('#222', 46, -28, 3, 2.5); part('#222', 31, -32, 2, 2);         // nose, eye
+  }
+  // undecorated tree where a 2-ball snowman was dropped or rolled apart
+  function drawTree(t) {
+    const x = box.left + t.x, y = box.top;
+    c.fillStyle = '#6d4c33'; c.fillRect(x - 5, y - 14, 10, 14);
+    for (const [base, w, h] of [[12, 24, 30], [30, 19, 28], [46, 14, 28]])
+      fill('#2e7d4f', () => { c.moveTo(x - w, y - base); c.lineTo(x, y - base - h); c.lineTo(x + w, y - base); });
+  }
+  const treeAt = (x, y) => trees.find(t => Math.abs(x - box.left - t.x) <= 22 && y >= box.top - 76 && y <= box.top + 2);
+  // reindeer: visits every 5 minutes and turns round when the pointer touches it
+  function walkDeer(now, dt) {
+    if (!deer) {
+      if (now < nextDeer) return;
+      deer = { x: -30, dir: 1, touching: false };
+      nextDeer = now + DEER_EVERY;
+    }
+    deer.x += deer.dir * (box.width / 8) * dt;
+    const x = box.left + deer.x, y = box.top;
+    const touching = Math.abs(mx - x) < 32 && my > y - 52 && my < y + 4;
+    if (touching && !deer.touching) deer.dir *= -1;
+    deer.touching = touching;
+    if (deer.x < -45 || deer.x > box.width + 45) { deer = null; return; }
+    const step = Math.sin(now / 110) * 4;
+    c.save(); c.translate(x, y); c.scale(deer.dir, 1);
+    c.fillStyle = '#6d4228';
+    for (const [px, s] of [[-17, -step], [-9, step], [8, step], [15, -step]]) c.fillRect(px + s, -16, 4, 16);
+    fill('#8d5a3b', () => c.ellipse(-2, -21, 20, 11, 0, 0, TAU));
+    fill('#8d5a3b', () => { c.moveTo(9, -26); c.lineTo(19, -41); c.lineTo(26, -36); c.lineTo(17, -20); });
+    dot(24, -40, 8, '#8d5a3b'); dot(32, -38, 3, '#222'); dot(25, -43, 1.5, '#222'); dot(-22, -25, 4, '#f1e4d3');
+    c.strokeStyle = '#d7a84b'; c.lineWidth = 2.5; c.beginPath();
+    c.moveTo(21, -47); c.lineTo(15, -61); c.moveTo(17, -54); c.lineTo(9, -57);
+    c.moveTo(24, -47); c.lineTo(27, -62); c.moveTo(26, -55); c.lineTo(34, -60);
+    c.stroke(); c.restore();
   }
   function drawFace(b) {
     const n = b.col?.length;
@@ -332,6 +370,7 @@
         c.lineTo(box.right, box.top + 2);
       });
       settle(dt);
+      trees.forEach(drawTree);
       igloos.forEach(drawIgloo);
       balls.forEach(b => {
         const x = box.left + b.x, y = box.top + b.y;
@@ -359,6 +398,7 @@
       if (now - bears[i].start >= 6000) bears.splice(i, 1);
       else if (box) drawBear(bears[i], now);
     }
+    if (box) walkDeer(now, dt);
     if (santa) drawSanta(now);
     for (let i = bits.length - 1; i >= 0; i--) {
       const p = bits[i];
@@ -379,6 +419,7 @@
       if (!g && !o) continue;
       if (o && !fast) { b.touch.add(o); continue; }       // a gentle touch is harmless
       b.x = x; b.y = y; held = null;
+      if (o?.col?.length === 2) trees.push({ x: o.col[0].x });
       remove(o ? [...(o.col?.length ? o.col : [o]), b] : [b]);
       return;
     }
@@ -424,7 +465,7 @@
     ctrlRight = mac && e.button === 0 && e.ctrlKey;
     const button = ctrlRight ? 2 : e.button;
     if (button === 2) {
-      const t = iglooAt(x, y) || b;
+      const t = iglooAt(x, y) || b || treeAt(x, y);
       if (!t) return;
       swallow(e); eatMenu = true;
       if (right.t === t && e.timeStamp - right.at < 500) { right = {}; aim = null; smash(t); return; }
@@ -434,7 +475,7 @@
     }
     if (button !== 0) return;
     if (!b) {
-      if (iglooAt(x, y)) return swallow(e);
+      if (iglooAt(x, y) || treeAt(x, y)) return swallow(e);
       if (!onPile) return;
       b = { x: x - box.left, y: y - box.top, r: 7, row: 0, col: [], sup: [], fresh: true };
       balls.push(b);
@@ -493,17 +534,18 @@
   function destroy(e) {
     if (!on || !box) return null;
     const g = iglooAt(e.clientX, e.clientY), b = ballAt(e.clientX, e.clientY);
-    if (g || b) swallow(e);
-    return g || b;
+    const t = g || b || treeAt(e.clientX, e.clientY);
+    if (t) swallow(e);
+    return t;
   }
-  const smash = t => igloos.includes(t) ? breakIgloo(t) : remove([...(t.col.length ? t.col : [t])]);
+  const smash = t => trees.includes(t) ? trees.splice(trees.indexOf(t), 1) : igloos.includes(t) ? breakIgloo(t) : remove([...(t.col.length ? t.col : [t])]);
   listen('dblclick', e => { const t = destroy(e); if (t) smash(t); });
   listen('contextmenu', e => { if (on && eatMenu) { eatMenu = false; swallow(e); } });
 
   listen('keydown', e => {
     if (!e.altKey || e.code !== 'KeyS') return;
     e.preventDefault();
-    on = !on; held = aim = group = null; santa = streak = bears.length = 0;
+    on = !on; held = aim = group = null; santa = streak = bears.length = 0; deer = null;
     if (on) raf = requestAnimationFrame(tick);
     else { cancelAnimationFrame(raf); c.clearRect(0, 0, W, H); }
   });
